@@ -9,6 +9,12 @@ import streamlit as st
 from sklearn.compose import ColumnTransformer
 from interfaz_priorizacion import mostrar_priorizacion
 
+from io import BytesIO
+
+from estimacion_pagevalues import (
+    preparar_historial,
+    estimar_pagevalue,
+)
 
 # CONFIGURACIÓN
 
@@ -61,13 +67,6 @@ def obtener_categorias(pipeline):
             "Feb", "Mar", "May", "June", "Jul",
             "Aug", "Sep", "Oct", "Nov", "Dec"
         ],
-        "VisitorType": [
-            "Returning_Visitor", "New_Visitor", "Other"
-        ],
-        "OperatingSystems": list(range(1, 9)),
-        "Browser": list(range(1, 14)),
-        "Region": list(range(1, 10)),
-        "TrafficType": list(range(1, 21)),
     }
 
     preprocesador = next(
@@ -113,12 +112,6 @@ nombres_meses = {
     "Dec": "Diciembre",
 }
 
-nombres_visitantes = {
-    "Returning_Visitor": "Visitante recurrente",
-    "New_Visitor": "Visitante nuevo",
-    "Other": "Otro",
-}
-
 
 
 # EJEMPLOS PARA LA DEMOSTRACIÓN
@@ -127,21 +120,12 @@ nombres_visitantes = {
 valores_iniciales = {
     "Administrative": 3,
     "Administrative_Duration": 75.0,
-    "Informational": 0,
-    "Informational_Duration": 0.0,
     "ProductRelated": 18,
     "ProductRelated_Duration": 700.0,
     "BounceRates_pct": 3.0,
     "ExitRates_pct": 5.0,
     "PageValues": 0.0,
-    "SpecialDay": 0.0,
     "Month": "Nov",
-    "OperatingSystems": 2,
-    "Browser": 2,
-    "Region": 1,
-    "TrafficType": 2,
-    "VisitorType": "Returning_Visitor",
-    "Weekend": False,
 }
 
 ejemplos = {
@@ -183,17 +167,13 @@ def cargar_ejemplo(nombre):
 
 # PREPARACIÓN DE ENTRADAS
 
-def construir_sesion():
-    """Convierte los controles del formulario en las 17 entradas."""
+def construir_sesion(pagevalue=None):
+    """Convierte los controles del formulario en las ocho entradas."""
 
     datos = {
         "Administrative": st.session_state["Administrative"],
         "Administrative_Duration": st.session_state[
             "Administrative_Duration"
-        ],
-        "Informational": st.session_state["Informational"],
-        "Informational_Duration": st.session_state[
-            "Informational_Duration"
         ],
         "ProductRelated": st.session_state["ProductRelated"],
         "ProductRelated_Duration": st.session_state[
@@ -201,22 +181,18 @@ def construir_sesion():
         ],
         "BounceRates": st.session_state["BounceRates_pct"] / 100,
         "ExitRates": st.session_state["ExitRates_pct"] / 100,
-        "PageValues": st.session_state["PageValues"],
-        "SpecialDay": st.session_state["SpecialDay"],
+        "PageValues": (
+            st.session_state["PageValues"]
+            if pagevalue is None
+            else pagevalue
+        ),
         "Month": st.session_state["Month"],
-        "OperatingSystems": st.session_state["OperatingSystems"],
-        "Browser": st.session_state["Browser"],
-        "Region": st.session_state["Region"],
-        "TrafficType": st.session_state["TrafficType"],
-        "VisitorType": st.session_state["VisitorType"],
-        "Weekend": st.session_state["Weekend"],
     }
 
     # Mantener exactamente el orden usado durante el entrenamiento.
     columnas = list(modelo.feature_names_in_)
 
     return pd.DataFrame([datos], columns=columnas)
-
 
 def crear_indicador(probabilidad):
     """Construye el indicador visual de probabilidad."""
@@ -339,10 +315,7 @@ def explicar_sesion(sesion, probabilidad):
         for nombre in preprocesador.get_feature_names_out()
     ]
 
-    variables_categoricas = {
-        "Month", "OperatingSystems", "Browser",
-        "Region", "TrafficType", "VisitorType", "Weekend"
-    }
+    variables_categoricas = {"Month"}
 
     resultados = []
     indices_utilizados = []
@@ -457,30 +430,75 @@ st.caption(
     "explorar cómo responde el sistema."
 )
 
+# ORIGEN DE PAGEVALUES
 
-# EJEMPLOS RÁPIDOS
+def limpiar_resultado():
+    st.session_state.pop("resultado", None)
 
-col_ej1, col_ej2, espacio = st.columns([1, 1, 1.7])
 
-with col_ej1:
-    st.button(
-        "↗ Ejemplo: interés alto",
-        on_click=cargar_ejemplo,
-        args=("alto",),
-        width="stretch",
-    )
-
-with col_ej2:
-    st.button(
-        "↘ Ejemplo: interés bajo",
-        on_click=cargar_ejemplo,
-        args=("bajo",),
-        width="stretch",
-    )
-
-st.caption(
-    "Los ejemplos son sesiones ilustrativas, no observaciones reales."
+modo_pagevalues = st.radio(
+    "Origen de PageValues",
+    [
+        "Introducir PageValues manualmente",
+        "Estimar PageValues mediante datos históricos",
+    ],
+    key="origen_pagevalues_individual",
+    on_change=limpiar_resultado,
 )
+
+estimar = (
+    modo_pagevalues
+    == "Estimar PageValues mediante datos históricos"
+)
+
+archivo_historial_individual = None
+
+if estimar:
+
+    archivo_historial_individual = st.file_uploader(
+        "Historial de páginas",
+        type=["csv"],
+        key="historial_individual",
+        on_change=limpiar_resultado,
+    )
+
+    st.caption(
+        "Utiliza un historial de navegación y compras "
+        "de la misma tienda, anterior a la sesión analizada."
+    )
+
+    st.warning(
+        "El PageValues estimado es una aproximación que "
+        "todavía no se ha validado como sustituto de la "
+        "variable original del modelo."
+    )
+
+else:
+
+    # EJEMPLOS RÁPIDOS
+
+    col_ej1, col_ej2, espacio = st.columns([1, 1, 1.7])
+
+    with col_ej1:
+        st.button(
+            "↗ Ejemplo: interés alto",
+            on_click=cargar_ejemplo,
+            args=("alto",),
+            width="stretch",
+        )
+
+    with col_ej2:
+        st.button(
+            "↘ Ejemplo: interés bajo",
+            on_click=cargar_ejemplo,
+            args=("bajo",),
+            width="stretch",
+        )
+
+    st.caption(
+        "Los ejemplos son sesiones ilustrativas, "
+        "no observaciones reales."
+    )
 
 
 # FORMULARIO Y RESULTADOS
@@ -494,84 +512,64 @@ with col_formulario:
 
     with st.form("formulario_prediccion"):
 
-        tab_navegacion, tab_contexto = st.tabs(
-            ["◈ Comportamiento", "▦ Contexto de la visita"]
+        st.markdown("#### Actividad de navegación")
+        st.caption(
+            "Número de páginas visitadas y tiempo dedicado "
+            "a cada tipo de contenido."
         )
 
-        # COMPORTAMIENTO
+        c1, c2 = st.columns(2)
 
-        with tab_navegacion:
-
-            st.markdown("#### Actividad de navegación")
-            st.caption(
-                "Número de páginas visitadas y tiempo dedicado "
-                "a cada tipo de contenido."
+        with c1:
+            st.number_input(
+                "Páginas de producto",
+                min_value=0,
+                step=1,
+                key="ProductRelated",
             )
 
-            c1, c2 = st.columns(2)
-
-            with c1:
-                st.number_input(
-                    "Páginas de producto",
-                    min_value=0,
-                    step=1,
-                    key="ProductRelated",
-                )
-
-                st.number_input(
-                    "Páginas administrativas",
-                    min_value=0,
-                    step=1,
-                    key="Administrative",
-                )
-
-                st.number_input(
-                    "Páginas informativas",
-                    min_value=0,
-                    step=1,
-                    key="Informational",
-                )
-
-            with c2:
-                st.number_input(
-                    "Tiempo en productos (s)",
-                    min_value=0.0,
-                    step=10.0,
-                    key="ProductRelated_Duration",
-                )
-
-                st.number_input(
-                    "Tiempo administrativo (s)",
-                    min_value=0.0,
-                    step=10.0,
-                    key="Administrative_Duration",
-                )
-
-                st.number_input(
-                    "Tiempo informativo (s)",
-                    min_value=0.0,
-                    step=10.0,
-                    key="Informational_Duration",
-                )
-
-            st.divider()
-
-            st.markdown("#### Indicadores de comportamiento")
-            st.caption(
-                "Métricas de interacción registradas durante la sesión."
+            st.number_input(
+                "Páginas administrativas",
+                min_value=0,
+                step=1,
+                key="Administrative",
             )
 
-            c3, c4 = st.columns(2)
+        with c2:
+            st.number_input(
+                "Tiempo en productos (s)",
+                min_value=0.0,
+                step=10.0,
+                key="ProductRelated_Duration",
+            )
 
-            with c3:
-                st.number_input(
-                    "Tasa de rebote (%)",
-                    min_value=0.0,
-                    max_value=100.0,
-                    step=0.5,
-                    key="BounceRates_pct",
-                    help="Se transforma a un valor entre 0 y 1.",
-                )
+            st.number_input(
+                "Tiempo administrativo (s)",
+                min_value=0.0,
+                step=10.0,
+                key="Administrative_Duration",
+            )
+
+        st.divider()
+
+        st.markdown("#### Indicadores y contexto de la visita")
+        st.caption(
+            "Métricas de interacción y contexto temporal de la sesión."
+        )
+
+        c3, c4 = st.columns(2)
+
+        with c3:
+            st.number_input(
+                "Tasa de rebote (%)",
+                min_value=0.0,
+                max_value=100.0,
+                step=0.5,
+                key="BounceRates_pct",
+                help="Se transforma a un valor entre 0 y 1.",
+            )
+
+            if not estimar:
 
                 st.number_input(
                     "Valor de página (PageValues)",
@@ -585,87 +583,49 @@ with col_formulario:
                     ),
                 )
 
-            with c4:
-                st.number_input(
-                    "Tasa de salida (%)",
-                    min_value=0.0,
-                    max_value=100.0,
-                    step=0.5,
-                    key="ExitRates_pct",
-                    help="Se transforma a un valor entre 0 y 1.",
+            else:
+
+                st.markdown("**PageValues**")
+                st.caption(
+                    "Se calculará automáticamente."
                 )
 
-                st.slider(
-                    "Proximidad a fecha comercial",
-                    min_value=0.0,
-                    max_value=1.0,
-                    step=0.2,
-                    key="SpecialDay",
-                    help="Corresponde a la variable SpecialDay.",
-                )
-
-        # CONTEXTO
-
-        with tab_contexto:
-
-            st.markdown("#### Perfil del visitante")
-            st.caption(
-                "Características de la visita y del canal de acceso."
+        with c4:
+            st.number_input(
+                "Tasa de salida (%)",
+                min_value=0.0,
+                max_value=100.0,
+                step=0.5,
+                key="ExitRates_pct",
+                help="Se transforma a un valor entre 0 y 1.",
             )
 
-            c1, c2 = st.columns(2)
-
-            with c1:
-                st.selectbox(
-                    "Mes",
-                    options=opciones["Month"],
-                    format_func=lambda x: nombres_meses.get(x, str(x)),
-                    key="Month",
-                )
-
-                st.selectbox(
-                    "Tipo de visitante",
-                    options=opciones["VisitorType"],
-                    format_func=lambda x: nombres_visitantes.get(
-                        x, str(x)
-                    ),
-                    key="VisitorType",
-                )
-
-                st.selectbox(
-                    "Sistema operativo",
-                    options=opciones["OperatingSystems"],
-                    key="OperatingSystems",
-                )
-
-            with c2:
-                st.selectbox(
-                    "Navegador",
-                    options=opciones["Browser"],
-                    key="Browser",
-                )
-
-                st.selectbox(
-                    "Región",
-                    options=opciones["Region"],
-                    key="Region",
-                )
-
-                st.selectbox(
-                    "Tipo de tráfico",
-                    options=opciones["TrafficType"],
-                    key="TrafficType",
-                )
-
-            st.checkbox(
-                "La sesión se produce en fin de semana",
-                key="Weekend",
+            st.selectbox(
+                "Mes",
+                options=opciones["Month"],
+                format_func=lambda x: nombres_meses.get(x, str(x)),
+                key="Month",
             )
 
-            st.info(
-                "Los códigos de sistema operativo, navegador, "
-                "región y tráfico mantienen la codificación "
-                "del conjunto de datos original."
+        if estimar:
+
+            st.divider()
+
+            st.markdown("#### Páginas visitadas")
+
+            st.text_area(
+                "URLs visitadas durante la sesión",
+                placeholder=(
+                    "https://mitienda.com/inicio\n"
+                    "https://mitienda.com/productos"
+                ),
+                height=120,
+                key="paginas_individual",
+                help=(
+                    "Introduce una URL por línea. "
+                    "Las visitas repetidas a una misma "
+                    "página solo se contabilizan una vez."
+                ),
             )
 
         st.markdown("")
@@ -677,8 +637,48 @@ with col_formulario:
         )
 
     if enviado:
+
+        limpiar_resultado()
+
         try:
-            sesion = construir_sesion()
+
+            pagevalue_estimado = None
+
+            if estimar:
+
+                if archivo_historial_individual is None:
+                    raise ValueError(
+                        "Debes cargar el historial de páginas."
+                    )
+
+                datos_historial = pd.read_csv(
+                    BytesIO(
+                        archivo_historial_individual.getvalue()
+                    ),
+                    encoding="utf-8-sig",
+                )
+
+                historial, referencia = preparar_historial(
+                    datos_historial
+                )
+
+                paginas = (
+                    st.session_state["paginas_individual"]
+                    .splitlines()
+                )
+
+                pagevalue_estimado = estimar_pagevalue(
+                    paginas,
+                    historial,
+                    referencia,
+                )
+
+                if not np.isfinite(pagevalue_estimado):
+                    raise ValueError(
+                        "Introduce al menos una página válida."
+                    )
+
+            sesion = construir_sesion(pagevalue_estimado)
 
             probabilidad = float(
                 modelo.predict_proba(sesion)[0, 1]
@@ -688,6 +688,7 @@ with col_formulario:
                 "probabilidad": probabilidad,
                 "clasificacion": probabilidad >= umbral,
                 "sesion": sesion,
+                "pagevalue_estimado": pagevalue_estimado,
             }
 
             # Calcular SHAP para la misma sesión.
@@ -709,7 +710,6 @@ with col_formulario:
 
         except Exception as error:
             st.error(f"Error al analizar la sesión: {error}")
-
 
 # PANEL DE RESULTADOS
 
@@ -740,6 +740,18 @@ with col_resultado:
 
         probabilidad = resultado["probabilidad"]
         clasificacion = resultado["clasificacion"]
+
+        if resultado.get("pagevalue_estimado") is not None:
+
+            st.metric(
+                "PageValues estimado",
+                f"{resultado['pagevalue_estimado']:.2f}",
+            )
+
+            st.caption(
+                "Predicción experimental basada en "
+                "el valor histórico de las páginas visitadas."
+            )
 
         st.markdown(
             '<div class="result-heading">PROBABILIDAD ESTIMADA DE COMPRA</div>',
@@ -838,33 +850,19 @@ if resultado is not None:
         etiquetas = {
             "Administrative": "Páginas administrativas",
             "Administrative_Duration": "Tiempo administrativo",
-            "Informational": "Páginas informativas",
-            "Informational_Duration": "Tiempo informativo",
             "ProductRelated": "Páginas de producto",
             "ProductRelated_Duration": "Tiempo en productos",
             "BounceRates": "Tasa de rebote",
             "ExitRates": "Tasa de salida",
             "PageValues": "Valor de página",
-            "SpecialDay": "Fecha comercial",
             "Month": "Mes",
-            "OperatingSystems": "Sistema operativo",
-            "Browser": "Navegador",
-            "Region": "Región",
-            "TrafficType": "Canal de tráfico",
-            "VisitorType": "Tipo de visitante",
-            "Weekend": "Fin de semana",
         }
 
         tabla["Etiqueta"] = tabla["Variable"].map(etiquetas)
         tabla["Puntos"] = tabla["Contribucion"] * 100
 
-        # Seleccionar las ocho mayores contribuciones.
-        indices = tabla["Puntos"].abs().nlargest(8).index
-
-        principales = (
-            tabla.loc[indices]
-            .sort_values("Puntos")
-        )
+        # Ordenar las contribuciones SHAP.
+        principales = tabla.sort_values("Puntos")
 
         colores = [
             "#53D8BE" if valor >= 0 else "#E8AC70"
@@ -944,7 +942,7 @@ if resultado is not None:
 
         # TABLA COMPLETA
 
-        with st.expander("Ver las 17 contribuciones"):
+        with st.expander("Ver las 8 contribuciones"):
 
             tabla_completa = tabla.copy()
 

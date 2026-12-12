@@ -221,4 +221,6 @@ __marimo__/
 
 # Modelos entrenados
 models/*.joblib
+!models/random_forest_original.joblib
+!models/random_forest_final.joblib
 models/*.pkl

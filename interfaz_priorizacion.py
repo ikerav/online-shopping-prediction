@@ -3,30 +3,22 @@ import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
 
+from estimacion_pagevalues import (
+    preparar_historial,
+    completar_pagevalues,
+)
+
 
 # VALIDACIÓN DE LOS DATOS
 
-CATEGORICAS = [
-    "Month",
-    "OperatingSystems",
-    "Browser",
-    "Region",
-    "TrafficType",
-    "VisitorType",
-    "Weekend",
-]
+CATEGORICAS = ["Month"]
 
 ENTERAS = [
     "Administrative",
-    "Informational",
     "ProductRelated",
-    "OperatingSystems",
-    "Browser",
-    "Region",
-    "TrafficType",
 ]
 
-TASAS = ["BounceRates", "ExitRates", "SpecialDay"]
+TASAS = ["BounceRates", "ExitRates"]
 
 MESES = {
     "Feb", "Mar", "May", "June", "Jul",
@@ -68,7 +60,7 @@ def validar_csv(datos, modelo):
             "El archivo contiene nombres de columnas repetidos."
         )
 
-    # Solo estas 17 características se utilizarán al predecir.
+    # Solo las características del modelo se utilizarán al predecir.
     X = datos[columnas].copy()
 
     if X.isna().any().any():
@@ -80,12 +72,6 @@ def validar_csv(datos, modelo):
         columna
         for columna in columnas
         if columna not in CATEGORICAS
-        or columna in [
-            "OperatingSystems",
-            "Browser",
-            "Region",
-            "TrafficType",
-        ]
     ]
 
     for columna in numericas:
@@ -124,41 +110,13 @@ def validar_csv(datos, modelo):
                 f"La columna {columna} debe estar entre 0 y 1."
             )
 
-    # Categorías textuales del dataset.
+    # Validar la única variable categórica del modelo.
     X["Month"] = X["Month"].astype(str).str.strip()
-    X["VisitorType"] = X["VisitorType"].astype(str).str.strip()
 
     if not X["Month"].isin(MESES).all():
         raise ValueError(
             "Month contiene meses no reconocidos."
         )
-
-    if not X["VisitorType"].isin(VISITANTES).all():
-        raise ValueError(
-            "VisitorType contiene categorías no reconocidas."
-        )
-
-    # Aceptar True/False y 1/0 en la columna Weekend.
-    valores_weekend = (
-        X["Weekend"]
-        .astype(str)
-        .str.strip()
-        .str.lower()
-    )
-
-    conversion = {
-        "true": True,
-        "false": False,
-        "1": True,
-        "0": False,
-    }
-
-    if not valores_weekend.isin(conversion).all():
-        raise ValueError(
-            "Weekend debe contener True/False o 1/0."
-        )
-
-    X["Weekend"] = valores_weekend.map(conversion).astype(bool)
 
     return X[columnas]
 
@@ -239,34 +197,78 @@ def mostrar_priorizacion(modelo, umbral, explicar_sesion):
 
     st.markdown("### Importar sesiones")
 
-    st.caption(
-        "Sube un archivo CSV que contenga las 17 variables "
-        "utilizadas por el modelo."
+    modo = st.radio(
+        "Origen de PageValues",
+        [
+            "El CSV ya contiene PageValues",
+            "Estimar PageValues mediante datos históricos",
+        ],
     )
 
+    estimar = modo == "Estimar PageValues mediante datos históricos"
+
+    if estimar:
+
+        st.caption(
+            "Calcula un indicador aproximado de PageValues "
+            "utilizando el historial de navegación y compras."
+        )
+
+        archivo_historial = st.file_uploader(
+            "Historial de páginas",
+            type=["csv"],
+            key="historial_pagevalues",
+        )
+
+        with st.expander("¿Cómo obtener los datos históricos?"):
+
+            st.write(
+                "Utiliza la consulta SQL disponible en "
+                "queries/extraer_pagevalues_ga4.sql, adaptando "
+                "el origen de los datos y el periodo a tu negocio."
+            )
+
+            st.code(
+                "pagina,sesiones_historicas,"
+                "sesiones_compradoras,ingresos_asociados",
+                language=None,
+            )
+
+            st.caption(
+                "El historial debe pertenecer a la misma tienda "
+                "y ser anterior a las sesiones que se desean analizar."
+            )
+
+        st.caption(
+            "El CSV de sesiones debe contener las siete variables "
+            "restantes y la columna paginas_visitadas, con las URLs "
+            "separadas mediante |."
+        )
+
+    else:
+
+        st.caption(
+            "Sube un archivo CSV que contenga las ocho variables "
+            "utilizadas por el modelo."
+        )
+
     archivo = st.file_uploader(
-        "Seleccionar archivo CSV",
+        "Seleccionar archivo de sesiones",
         type=["csv"],
-        help=(
-            "El archivo puede incluir columnas adicionales. "
-            "Revenue se ignora porque representa el resultado real."
-        ),
+        key=f"sesiones_{modo}",
     )
 
     if archivo is None:
-        st.info(
-            "Selecciona un CSV para comenzar. Puedes probar con "
-            "el archivo original online_shoppers_intention.csv."
-        )
 
         with st.expander("¿Qué debe contener el CSV?"):
-            st.write(
-                "El archivo debe incluir estas 17 columnas:"
-            )
-            st.code(
-                ", ".join(modelo.feature_names_in_),
-                language=None,
-            )
+
+            columnas = list(modelo.feature_names_in_)
+
+            if estimar:
+                columnas.remove("PageValues")
+                columnas.append("paginas_visitadas")
+
+            st.code(", ".join(columnas), language=None)
 
             st.caption(
                 "Las tasas deben expresarse entre 0 y 1, "
@@ -275,14 +277,87 @@ def mostrar_priorizacion(modelo, umbral, explicar_sesion):
 
         return
 
-    # CARGAR Y PREDECIR
+    if estimar and archivo_historial is None:
+        st.info("Sube también el historial de páginas.")
+        return
 
     try:
-        with st.spinner("Analizando sesiones..."):
-            datos = pd.read_csv(
-                archivo,
-                encoding="utf-8-sig",
+
+        datos = pd.read_csv(
+            archivo,
+            encoding="utf-8-sig",
+        )
+
+        if estimar:
+
+            with st.spinner("Estimando PageValues..."):
+
+                datos_historial = pd.read_csv(
+                    archivo_historial,
+                    encoding="utf-8-sig",
+                )
+
+                historial, referencia = preparar_historial(
+                    datos_historial
+                )
+
+                datos = completar_pagevalues(
+                    datos, historial, referencia
+                )
+
+                validar_csv(datos, modelo)
+
+            st.success("PageValues calculado correctamente.")
+
+            c1, c2, c3 = st.columns(3)
+
+            c1.metric(
+                "Páginas históricas",
+                f"{len(historial):,}",
             )
+
+            c2.metric(
+                "Valor de referencia",
+                f"{referencia:.2f}",
+            )
+
+            c3.metric(
+                "PageValues medio estimado",
+                f"{datos['PageValues'].mean():.2f}",
+            )
+
+            st.dataframe(
+                datos[["paginas_visitadas", "PageValues"]].head(10),
+                hide_index=True,
+                width="stretch",
+            )
+
+            st.download_button(
+                "Descargar CSV con PageValues estimado",
+                data=datos.drop(
+                    columns=["Revenue"],
+                    errors="ignore",
+                ).to_csv(index=False).encode("utf-8-sig"),
+                file_name="nexus_pagevalues_estimado.csv",
+                mime="text/csv",
+                width="stretch",
+            )
+
+            st.warning(
+                "Este indicador es una aproximación a PageValues. "
+                "No se ha validado como sustituto de la variable "
+                "original en el modelo predictivo de NEXUS."
+            )
+
+            continuar = st.checkbox(
+                "Utilizar los valores estimados para una "
+                "priorización experimental"
+            )
+
+            if not continuar:
+                return
+
+        with st.spinner("Analizando sesiones..."):
 
             resultados = calcular_priorizacion(
                 datos,
@@ -291,6 +366,7 @@ def mostrar_priorizacion(modelo, umbral, explicar_sesion):
             )
 
     except Exception as error:
+
         st.error(f"No se ha podido analizar el archivo: {error}")
         return
 
@@ -515,9 +591,7 @@ def mostrar_priorizacion(modelo, umbral, explicar_sesion):
                 tabla_shap["Contribucion"] * 100
             )
 
-            principales = tabla_shap.loc[
-                tabla_shap["Puntos"].abs().nlargest(8).index
-            ].sort_values("Puntos")
+            principales = tabla_shap.sort_values("Puntos")
 
             figura_shap = go.Figure(
                 go.Bar(
@@ -558,7 +632,7 @@ def mostrar_priorizacion(modelo, umbral, explicar_sesion):
                 width="stretch",
             )
 
-            with st.expander("Ver las 17 contribuciones"):
+            with st.expander("Ver las 8 contribuciones"):
                 st.dataframe(
                     tabla_shap[["Variable", "Puntos"]]
                     .sort_values("Puntos", ascending=False),
