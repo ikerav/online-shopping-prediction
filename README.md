@@ -80,6 +80,11 @@ Ambas herramientas permiten introducir directamente PageValues o estimarlo a par
 
 El estimador puede probarse con `data/raw/ga4_page_history.csv`. Su uso en las predicciones tiene carácter experimental, ya que todavía no se ha validado como sustituto del PageValues original. Para probar la estimación masiva se incluye un CSV de sesiones simuladas en `data/examples/sesiones_ejemplo_ga4.csv`.
 
+Para reproducir el caso de uso empresarial de la memoria se incluyen
+dos CSV con datos simulados de NORDAY en `data/examples/caso_empresarial/`.
+Estos permiten probar la estimación de PageValues y la priorización
+de 100 sesiones.
+
 ## Reproducción de los experimentos
 
 Los notebooks se encuentran en `notebooks/` y pueden ejecutarse utilizando el entorno virtual creado anteriormente como kernel.
