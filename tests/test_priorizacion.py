@@ -26,25 +26,16 @@ def modelo():
 
 @pytest.fixture
 def sesion():
-    """Crea una sesión válida con las 17 características."""
+    """Crea una sesión válida con las ocho características."""
     return pd.DataFrame([{
         "Administrative": 0,
         "Administrative_Duration": 0.0,
-        "Informational": 0,
-        "Informational_Duration": 0.0,
         "ProductRelated": 10,
         "ProductRelated_Duration": 300.0,
         "BounceRates": 0.01,
         "ExitRates": 0.03,
         "PageValues": 12.0,
-        "SpecialDay": 0.0,
         "Month": "Nov",
-        "OperatingSystems": 2,
-        "Browser": 2,
-        "Region": 1,
-        "TrafficType": 2,
-        "VisitorType": "Returning_Visitor",
-        "Weekend": False,
     }])
 
 
@@ -77,11 +68,12 @@ def test_valor_ausente(modelo, sesion):
     ("BounceRates", -0.1),
     ("Administrative", 2.5),
     ("Month", "Enero"),
-    ("VisitorType", "Desconocido"),
-    ("Weekend", "quizás"),
     ("PageValues", np.inf),
     ("ProductRelated", "abc"),
+    ("Administrative_Duration", -10.0),
+    ("ProductRelated_Duration", -20.0),
 ])
+
 def test_valores_invalidos(modelo, sesion, columna, valor):
     bosque, _ = modelo
     sesion[columna] = [valor]
@@ -116,7 +108,7 @@ def test_columnas_adicionales(modelo, sesion):
 
     assert "Revenue" not in X.columns
     assert "Columna_extra" not in X.columns
-    assert X.shape[1] == 17
+    assert X.shape[1] == 8
 
 
 def test_ranking_y_predicciones(modelo, sesion):
@@ -162,4 +154,59 @@ def test_ranking_y_predicciones(modelo, sesion):
         predicciones_originales[
             resultados["Fila_original"].to_numpy() - 1
         ],
+    )
+
+
+def test_modelo_definitivo(modelo):
+    bosque, umbral = modelo
+
+    assert len(bosque.feature_names_in_) == 8
+    assert umbral == pytest.approx(0.385)
+
+    clasificador = bosque.steps[-1][1]
+
+    assert clasificador.n_estimators == 300
+    assert clasificador.max_depth == 8
+    assert clasificador.min_samples_leaf == 16
+    assert clasificador.max_features == 0.5
+
+
+
+def test_priorizacion_con_pagevalues_estimado(modelo, sesion):
+    from estimacion_pagevalues import (
+        preparar_historial,
+        completar_pagevalues,
+    )
+
+    bosque, umbral = modelo
+
+    historial = pd.DataFrame({
+        "pagina": ["/producto"],
+        "sesiones_historicas": [100],
+        "sesiones_compradoras": [10],
+        "ingresos_asociados": [500.0],
+    })
+
+    paginas, referencia = preparar_historial(historial)
+
+    datos = sesion.drop(columns=["PageValues"])
+    datos["paginas_visitadas"] = "/producto"
+
+    datos = completar_pagevalues(
+        datos, paginas, referencia
+    )
+
+    resultados = calcular_priorizacion(
+        datos, bosque, umbral
+    )
+
+    assert len(resultados) == 1
+    assert resultados["PageValues"].iloc[0] == pytest.approx(5.0)
+
+    probabilidad = bosque.predict_proba(
+        validar_csv(datos, bosque)
+    )[0, 1]
+
+    assert resultados["Probabilidad_compra"].iloc[0] == (
+        pytest.approx(probabilidad)
     )
