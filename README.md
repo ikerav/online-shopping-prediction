@@ -4,6 +4,12 @@ Proyecto de Inteligencia Artificial en las Organizaciones (UC3M, 2026/2027).
 
 Predicción de la intención de compra en tiendas online mediante Machine Learning. El proyecto compara diferentes modelos, analiza su interpretabilidad y explora su utilidad empresarial mediante una aplicación interactiva de apoyo a la toma de decisiones.
 
+## Memoria técnica
+
+La [memoria del proyecto](docs/Memoria_NEXUS.pdf) recoge
+la metodología, los experimentos, la evaluación de los
+modelos y el caso de aplicación empresarial de NEXUS.
+
 ## Contenido
 
 Los notebooks recogen las distintas fases del proyecto:
